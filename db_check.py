@@ -22,5 +22,6 @@ validate_event(event)
 
 
 with get_connection() as connection:
-    rows_changed = upsert_company(connection, event)
-    print("Rows changed:", rows_changed)
+    with connection.cursor() as cursor:
+        rows_changed = upsert_company(cursor, event)
+        print("Rows changed:", rows_changed)
