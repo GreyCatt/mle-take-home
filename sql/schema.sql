@@ -6,3 +6,11 @@ CREATE TABLE IF NOT EXISTS companies (
     industry TEXT,
     updated_at TIMESTAMPTZ NOT NULL
 );
+
+
+CREATE TABLE IF NOT EXISTS failed_events (
+    message_id TEXT PRIMARY KEY,
+    body BYTEA NOT NULL,
+    error TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
