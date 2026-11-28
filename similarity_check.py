@@ -1,6 +1,6 @@
 import json
 
-from db import get_connection
+from db import get_connection, find_similar_companies
 from embeddings import Embedder
 from processing import process_message
 
@@ -33,3 +33,13 @@ with get_connection() as connection:
             embedder=embedder,
         )
         print(registration_number, result)
+    
+    with connection.cursor() as cursor:
+        results = find_similar_companies(
+            cursor,
+            registration_number="TEST-SIM-001",
+            limit=5,
+        )
+
+        for row in results:
+            print(row)

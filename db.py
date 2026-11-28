@@ -56,3 +56,38 @@ def save_failed_event(cursor, message_id, body, error):
         """,
         (message_id, body, str(error)),
     )
+
+def find_similar_companies(cursor, registration_number, limit=5):
+    cursor.execute(
+        """
+        SELECT
+            candidate.registration_number,
+            candidate.company_name,
+            candidate.industry,
+            candidate.state,
+            candidate.embedding <=> source.embedding AS distance
+        FROM companies AS candidate
+        CROSS JOIN companies AS source
+        WHERE source.registration_number = %s
+          AND candidate.registration_number <> source.registration_number
+          AND candidate.embedding IS NOT NULL
+          AND source.embedding IS NOT NULL
+        ORDER BY distance ASC, candidate.registration_number ASC
+        LIMIT %s
+        """,
+        (registration_number, limit),
+    )
+    return cursor.fetchall()
+
+def get_company_embedding_status(cursor, registration_number):
+    cursor.execute(
+        """
+        SELECT embedding IS NOT NULL AS has_embedding
+        FROM companies
+        WHERE registration_number = %s
+        """,
+        (registration_number,),
+    )
+
+    row = cursor.fetchone()
+    return None if row is None else row[0]
