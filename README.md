@@ -1,197 +1,139 @@
-# MLE Take-Home: Company Recommendation System
+# Company Recommendation Service
 
-Welcome to the **Machine Learning Engineer** take-home from the OneCredit Data & AI team. It's a simplified version of
-a system we run in production, where it powers company recommendations and lead generation.
+A RabbitMQ consumer embeds company business descriptions into Postgres/pgvector. A FastAPI endpoint returns similar companies using cosine distance. Embeddings are generated locally on CPU; no paid API is used.
 
-**Who it's for:** people early in their career, with 0 to 2 years of experience. Fresh graduates are welcome.
+See [DESIGN.md](DESIGN.md) for decisions, validation results, and limitations. The original assessment brief is preserved in [ASSESSMENT.md](ASSESSMENT.md).
 
-If you applied, thanks for your time. If you didn't, we hope this helps you learn something new, such as RabbitMQ or
-pgvector.
+## Requirements
 
-Assessment version: **2026.11** (`mle-v2026.11`). What changed between versions is in [`CHANGELOG.md`](CHANGELOG.md).
+- Docker Desktop running with Linux containers.
+- [uv](https://docs.astral.sh/uv/); it installs the required Python 3.14.
+- Internet access for dependency installation and the first model download.
 
-## The scenario
+Run commands from the repository root. Instructions below use PowerShell. `just` is not required.
 
-When someone opens a company's page on the OneCredit portal, we want to show a **"Similar companies"** panel next to
-it. Someone looking at a coffee shop chain in Selangor should see other companies that do similar things.
+## 1. Install dependencies and start infrastructure
 
-The registry team already publishes every company change to a RabbitMQ queue. Your job is to build the service that
-powers that panel from the feed.
-
-### What the user sees
-
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│  OneCredit Portal                                         Search companies…  │
-├──────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Sinar Teguh Bakery Sdn. Bhd.                                   SYN-001550   │
-│  Food & Beverage · Selangor                                                  │
-│  Operating cafes and coffee shops in the Klang Valley                        │
-│                                                                              │
-│  Similar companies                                                           │
-│  ┌────────────────────────────────────┐  ┌────────────────────────────────┐  │
-│  │ Seri Sejahtera Food Sdn. Bhd.      │  │ Everbright Pacific Food        │  │
-│  │ Food & Beverage · Johor            │  │ Sdn. Bhd.                      │  │
-│  │                                    │  │ Food & Beverage · Kuala Lumpur │  │
-│  └────────────────────────────────────┘  └────────────────────────────────┘  │
-│  ┌────────────────────────────────────┐  ┌────────────────────────────────┐  │
-│  │ Gemilang Delima Food Sdn. Bhd.     │  │ Pacific Everbright Logistik    │  │
-│  │ Food & Beverage · Johor            │  │ PLT                            │  │
-│  │                                    │  │ Logistics · Kuala Lumpur       │  │
-│  └────────────────────────────────────┘  └────────────────────────────────┘  │
-│                                                                              │
-└──────────────────────────────────────────────────────────────────────────────┘
+```powershell
+uv sync --locked
+$env:POSTGRES_PORT = "5433"
+docker compose up -d --wait
 ```
 
-Clicking a card opens that company's page, with its own "Similar companies" panel.
+The application currently uses fixed local connection settings:
 
-### How it works for the user
+| Service | Address | Credentials |
+|---|---|---|
+| Postgres | `127.0.0.1:5433`, database `companies` | `postgres` / `postgres` |
+| RabbitMQ AMQP | `127.0.0.1:5672` | `guest` / `guest` |
+| RabbitMQ management | http://127.0.0.1:15672 | `guest` / `guest` |
 
-```mermaid
-sequenceDiagram
-    actor User as Portal user
-    participant Portal as OneCredit portal
-    participant Service as Your service
-    participant DB as Postgres + pgvector
-    User->>Portal: Opens the page for SYN-001550
-    Portal->>Service: Similar companies for SYN-001550
-    Service->>DB: Nearest neighbours of SYN-001550
-    DB-->>Service: Closest companies
-    Service-->>Portal: Similar companies, most similar first
-    Portal-->>User: Page with the "Similar companies" panel
-    User->>Portal: Clicks Seri Sejahtera Food Sdn. Bhd.
-    Portal->>Service: Similar companies for SYN-000539
+Set `POSTGRES_PORT=5433` whenever running Compose startup commands: the supplied Compose default is 5432, but `db.py` connects to 5433. If these ports are occupied, the application connection settings must also be changed; setting Compose port variables alone does not configure the consumer or API. Credentials are local development defaults.
+
+Apply the schema before starting Python processes:
+
+```powershell
+Get-Content -Raw sql/schema.sql |
+    docker compose exec -T postgres psql -U postgres -d companies -v ON_ERROR_STOP=1
 ```
 
-### How the data gets there
-
-```mermaid
-flowchart LR
-    P[Registry feed<br/>producer] -->|company-events| Q[(RabbitMQ)]
-    Q --> C[Your consumer]
-    C -->|embed descriptions| E[Embedding model]
-    C --> D[(Postgres + pgvector<br/>similarity search)]
-    A[Your service] --> D
-    W[OneCredit portal] --> A
-```
-
-### Notes from the registry team
-
-> The feed merges a few upstream sources and we don't validate what they send. Delivery is at-least-once, and every
-> message has an AMQP `message_id`. Each event carries the time the change happened at the source in `updatedAt`. We own
-> the `company-events` queue and declare it as durable with no extra arguments. We can't change the format before your
-> launch, so please work with what's there.
-
-### What the portal needs
-
-- Recommendations that reflect the latest information we've received about each company.
-- No lost companies. If a company is in the feed, users expect to see it on the portal and in other companies'
-  recommendations.
-- Fast enough to render while the company page loads.
-
-## The task
-
-1. Build a **consumer** that reads the `company-events` queue and stores each company in Postgres, with an embedding
-   of its business description in pgvector.
-2. Build the **service** the portal calls: given a company, return its most similar companies, with what the portal
-   needs to draw each card in the mock above. Run the similarity search in Postgres with pgvector. Matching companies
-   on their nature of business is enough for a first version.
-3. Write a short `DESIGN.md` covering the decisions you made, the assumptions you made where the scenario was unclear,
-   what you would change to handle 10x the volume, and what's left.
-4. Optional, up to one hour of your six: go deeper in one area you're strong in. For example: how good the
-   recommendations are, latency at a realistic scale, how you'd monitor this in production, or a design for explaining
-   a recommendation with an LLM (a design only; no paid APIs). Write it up in `DESIGN.md`.
-
-The rest is your call: the schema, the embedding model, your tests and tooling, and the API, including what the portal
-gets back when something goes wrong. Tell us in your own README how to start your consumer and service, and we'll
-follow it.
-
-Where the scenario leaves something open, make a reasonable call and write it down. There isn't one right answer.
-
-## Embeddings
-
-Use an open-source embedding model that runs on a laptop CPU. Don't call a paid API. Some options:
-
-- `BAAI/bge-small-en-v1.5`, a small CPU model (384 dimensions), through
-  [fastembed](https://qdrant.github.io/fastembed/) or sentence-transformers. The panel in the mock above comes from it.
-- A placeholder while you build, such as a hashed bag-of-words vector, as long as you say so in `DESIGN.md`.
-
-## Getting started
-
-You need Docker, [uv](https://docs.astral.sh/uv/) (it installs Python 3.14 for you) and
-[just](https://github.com/casey/just). Setup takes about 5 minutes and doesn't count towards your time.
+For bash, use `export POSTGRES_PORT=5433` and apply the schema with:
 
 ```bash
-just setup      # install the producer's dependencies
-just up         # start Postgres (with pgvector) and RabbitMQ
-just publish    # publish the registry feed to the queue
-just down       # stop everything and delete the data
+docker compose exec -T postgres psql -U postgres -d companies -v ON_ERROR_STOP=1 < sql/schema.sql
 ```
 
-Postgres is at `postgresql://postgres:postgres@localhost:5432/companies`, and the RabbitMQ management UI is at
-http://localhost:15672 (user `guest`, password `guest`). If those ports are taken on your machine, export
-`POSTGRES_PORT`, `RABBITMQ_PORT` or `RABBITMQ_UI_PORT` in your shell before `just up`; `just publish` uses the same
-`RABBITMQ_PORT`.
+The schema script is safe to rerun. It creates the company and failure tables, enables pgvector, and adds the 384-dimensional embedding column.
 
-`just publish` sends the whole feed every time you run it. To start again from an empty queue and database, run
-`just down` and then `just up`.
+## 2. Start the consumer
 
-## What's already here
+In one terminal:
 
-```
-.
-├── data/feed.jsonl        # the registry feed: 2,518 messages about 2,000 synthetic Malaysian companies, duplicates included
-├── producer/publish.py    # replays the feed onto the queue
-├── docker-compose.yml     # Postgres with pgvector, and RabbitMQ
-└── Justfile               # setup, up, publish, down
+```powershell
+uv run python consumer.py
 ```
 
-Add whatever else you need (`uv add` for libraries).
+The first start downloads `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. Later starts use the local model cache. The consumer defaults to CPU and loads the model once per process. Wait for `Waiting for messages...`.
 
-## How to submit
+## 3. Publish the feed
 
-1. Click **Use this template** → **Create a new repository**, and make it **public**. Any name is fine.
-2. Build your solution in your copy, with `DESIGN.md` at the top level.
-3. When you're done, fill in the [submission form](https://docs.google.com/forms/d/e/1FAIpQLSdjCsXP5jFrKrIi4krLVS8Sq0rhM4mLlhycpsAo34sSj4h3FA/viewform) with a link to your repo and your résumé.
+In another terminal:
 
-If the setup itself is broken (Docker, the services or the data won't start), open a
-[Setup problem](https://github.com/OneCreditMY/mle-take-home/issues/new?template=setup-problem.yml) issue. Issues are public, so don't put your
-solution or personal details in one.
+```powershell
+uv run python -m producer.publish
+```
 
-## Time
+This sends all 2,518 feed lines. The producer exits when publishing finishes; the consumer remains running. Its output is `updated`, `skipped`, or `failed` (invalid input preserved in the failure table).
 
-Plan for **4 to 6 hours**, within 7 days of creating your copy, and stop at 6 hours. If you run out of time,
-write down what you'd do next. A clear, honest "here's what's left" counts in your favour.
+Check that ingestion has drained:
 
-## What we look at
+```powershell
+docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged
+```
 
-- Does it work, and does it keep working?
-- How you tested it.
-- How you reasoned about your choices and assumptions in `DESIGN.md`.
-- How readable your code is.
+Wait for both counts on `company-events` to reach zero. Replaying the feed is supported; older/equal company versions are skipped and duplicate failure records are ignored.
 
-We don't expect a perfect or complete solution.
+## 4. Start the API
 
-## Using AI tools
+In another terminal:
 
-Go ahead. Tell us in `DESIGN.md` which tools you used and for what. In the interview we'll ask you
-to walk us through your code, so make sure you understand everything you submit.
+```powershell
+uv run uvicorn api:app --host 127.0.0.1 --port 8000
+```
 
-## After you submit
+Open http://127.0.0.1:8000/docs, or request:
 
-- We review your work as soon as we can.
-- If we move forward, the next interview is a walkthrough of your code with us.
-- Either way, you'll get written feedback by email.
-- Your repo stays yours. Keep it public as a portfolio piece if you like.
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8000/companies/SYN-001777/similar?limit=5" |
+    ConvertTo-Json -Depth 5
+```
 
-## About the data
+Use canonical uppercase registration numbers without surrounding spaces. Responses contain the source ID, a status, and recommendation cards with registration number, company name, industry, state, and cosine distance (lower is closer).
 
-Everything in this repo is synthetic. We generated it for this assessment.
+| Case | Response |
+|---|---|
+| Existing source with embedding | `200`, `status: ready`, ranked recommendations |
+| Existing source without embedding | `200`, `status: no_embedding`, empty recommendations |
+| Existing source with no eligible neighbours | `200`, `status: ready`, empty recommendations |
+| Unknown source | `404` |
+| Limit outside 1-50, or invalid integer | `422` |
+| Database connection unavailable | `503` |
 
-- The companies, names, registration numbers, descriptions and events are made up. Any resemblance to a real company
-  or person is a coincidence.
-- No OneCredit customer data, credit data or production data is in this repo, and none was used to create it.
-- Registration numbers use a made-up `SYN-` format, so they can't be mistaken for real Companies Commission of
-  Malaysia (SSM) numbers.
-- Your copy is public, so keep secrets, credentials and personal data out of it.
+The API reads stored embeddings and does not load a model. It has no authentication and is intended for local assessment use.
+
+## Verification
+
+After the full feed drains:
+
+```powershell
+uv run python verify_feed.py
+```
+
+Expected: 2,429 accepted lines, 89 rejected lines, 2,000 normalized company IDs, and zero missing, unexpected, or mismatched company records. This compares latest accepted source fields and timestamps with Postgres; it reuses the application's validation/normalization and does not independently assess those policies or vector quality.
+
+```powershell
+docker compose exec postgres psql -U postgres -d companies -c "SELECT COUNT(*) AS companies, COUNT(embedding) AS with_embeddings FROM companies WHERE registration_number LIKE 'SYN-%';"
+docker compose exec postgres psql -U postgres -d companies -c "SELECT error, COUNT(*) FROM failed_events GROUP BY error ORDER BY COUNT(*) DESC;"
+```
+
+Observed company/embedding counts are 2,000 / 1,961. Failure rows are deduplicated by message ID, so their count is not the rejected-line count.
+
+The `*_check.py` files are manual learning/smoke-check scripts, not an automated test suite. Some create `TEST-*` records. Those records can appear in recommendations; use a fresh assessment database for evaluation without practice records. The verifier filters to `SYN-*` IDs.
+
+## Stop or reset
+
+Stop Python processes with Ctrl+C. To stop infrastructure without deleting containers:
+
+```powershell
+docker compose stop
+```
+
+**Destructive reset:** the following removes this Compose project's containers and data volumes. Only use it when you intend to discard the local assessment data:
+
+```powershell
+docker compose down -v
+$env:POSTGRES_PORT = "5433"
+docker compose up -d --wait
+```
+
+Reapply the schema, restart the consumer, and publish the feed after a reset. The supplied Compose file does not configure named persistent volumes; do not rely on container recreation retaining the database.

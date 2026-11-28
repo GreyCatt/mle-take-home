@@ -1,6 +1,14 @@
 from datetime import datetime
 
 
+
+def normalize_event(event):
+    return {
+        **event,
+        "registrationNumber": event["registrationNumber"].strip().upper(),
+    }
+
+
 def validate_event(event):
     if not isinstance(event, dict):
         raise ValueError("Event must be a JSON object")
