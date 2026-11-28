@@ -20,8 +20,8 @@ def upsert_company(connection, event):
             """,
             (
                 event["registrationNumber"],
-                event["data"]["companyName"],
-                event["data"]["natureOfBusiness"],
+                event["data"].get("companyName"),
+                event["data"].get("natureOfBusiness"),
                 event["data"].get("state"),
                 event["data"].get("industry"),
                 event["updatedAt"],

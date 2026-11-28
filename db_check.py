@@ -1,17 +1,25 @@
 from db import get_connection, upsert_company
 import json
+from events import validate_event
 
-event = {
+body = b"""
+{
     "type": "company-upserted",
     "registrationNumber": "TEST-001",
-    "updatedAt": "2026-11-26T12:11:00+08:00",
+    "updatedAt": "2026-11-26T14:00:00+08:00",
     "data": {
         "companyName": "Practice Bakery",
-        "natureOfBusiness": "Operates a bakery and café",
+        "natureOfBusiness": "Produces bread and supplies local cafes",
         "state": "Selangor",
-        "industry": "Food & Beverage",
-    },
+        "industry": "Food & Beverage"
+    }
 }
+"""
+
+
+event = json.loads(body)
+validate_event(event)
+
 
 with get_connection() as connection:
     rows_changed = upsert_company(connection, event)
