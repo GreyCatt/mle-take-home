@@ -14,3 +14,8 @@ CREATE TABLE IF NOT EXISTS failed_events (
     error TEXT NOT NULL,
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+ALTER TABLE companies
+ADD COLUMN IF NOT EXISTS embedding vector(384);

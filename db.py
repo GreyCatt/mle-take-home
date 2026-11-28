@@ -1,28 +1,37 @@
 import psycopg
-
+from pgvector.psycopg import register_vector
 
 
 def get_connection():
-    return psycopg.connect(
+    connection = psycopg.connect(
         "postgresql://postgres:postgres@127.0.0.1:5433/companies",
         connect_timeout=5,
         autocommit=True,
     )
 
-def upsert_company(cursor, event):
+    try:
+        register_vector(connection)
+    except Exception:
+        connection.close()
+        raise
+
+    return connection
+
+def upsert_company(cursor, event, embedding):
     cursor.execute(
         """
         INSERT INTO companies (
             registration_number, company_name, nature_of_business,
-            state, industry, updated_at
+            state, industry, updated_at, embedding
         )
-        VALUES (%s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (registration_number) DO UPDATE SET
             company_name = EXCLUDED.company_name,
             nature_of_business = EXCLUDED.nature_of_business,
-            updated_at = EXCLUDED.updated_at,
             state = EXCLUDED.state,
-            industry = EXCLUDED.industry
+            industry = EXCLUDED.industry,
+            updated_at = EXCLUDED.updated_at,
+            embedding = EXCLUDED.embedding
         WHERE EXCLUDED.updated_at > companies.updated_at
         """,
         (
@@ -32,6 +41,7 @@ def upsert_company(cursor, event):
             event["data"].get("state"),
             event["data"].get("industry"),
             event["updatedAt"],
+            embedding,
         ),
     )
     return cursor.rowcount
