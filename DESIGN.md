@@ -72,3 +72,18 @@ Keep the final conditional upsert when adding workers. Cache embeddings by descr
 
 ## AI assistance
 ChatGPT was used throughout as a learning mentor and coding assistant: explaining queues, transactions, embeddings, and SQL, proposing code snippets, inspecting/debugging files, setting up the initial local environment and schema, making requested cursor/caller fixes; running selected checks, and drafting the initial README and design document from the code and observed results. Much of the implementation was entered and exercised interactively by said candidate using that guidance. This was substantial assistance, not just proofreading. No LLM or paid API is called by the recommendation service itself.
+## Time spent
+
+Recorded working sessions (Malaysia time, UTC+08:00):
+
+| Date | Session | Duration |
+|---|---|---:|
+| 2026-11-26 | 10:40-11:00 | 20 minutes |
+| 2026-11-28 | 09:48-10:48 | 60 minutes |
+| 2026-11-28 | 12:41-13:00 | 19 minutes |
+| 2026-11-28 | 17:00-17:32 | 32 minutes |
+| 2026-11-28 | 19:19-19:34 | 15 minutes |
+| 2026-11-28 | 22:08-22:25 | 17 minutes |
+| **Total through 2026-11-28 22:25** | | **163 minutes (2 hours 43 minutes)** |
+
+Breaks between these sessions are excluded. It conservatively includes initial setup time, setup was not separately timed. 3 hours 17 minutes remain of the total.
